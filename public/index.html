@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>配信アプリ</title>
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: "Segoe UI", "Hiragino Sans", sans-serif;
+  background: #1e1e1e;
+  color: #ddd;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ヘッダー */
+header {
+  height: 40px;
+  background: #2d2d2d;
+  display: flex;
+  align-items: center;
+  padding: 0 15px;
+  justify-content: space-between;
+  border-bottom: 1px solid #444;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+.header-left { display: flex; align-items: center; gap: 10px; }
+.room-tag { background: #444; padding: 2px 8px; border-radius: 3px; font-size: 12px; }
+.copy-btn { background: #3c3c3c; color: #ccc; border: 1px solid #555; padding: 3px 10px; border-radius: 3px; cursor: pointer; font-size: 11px; }
+.copy-btn:hover { background: #4a4a4a; color: #fff; }
+#status-text { font-size: 12px; }
+
+/* メインレイアウト */
+.main-container { flex: 1; display: flex; overflow: hidden; }
+
+/* 映像エリア */
+.video-area {
+  flex: 1;
+  position: relative;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+video { width: 100%; height: 100%; object-fit: contain; }
+.no-video-msg { position: absolute; color: #666; font-size: 14px; pointer-events: none; }
+
+/* テキストオーバーレイ */
+.overlay-item {
+  position: absolute;
+  cursor: move;
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-weight: bold;
+  white-space: pre-wrap;
+  border: 2px dashed transparent;
+  user-select: none;
+  z-index: 10;
+  line-height: 1.4;
+}
+.overlay-item.selected { border-color: #0e639c; }
+.overlay-item .del-btn {
+  position: absolute; top: -10px; right: -10px;
+  background: #d9534f; color: #fff; width: 20px; height: 20px;
+  border-radius: 50%; text-align: center; line-height: 20px;
+  cursor: pointer; display: none; font-size: 12px;
+}
+.overlay-item.selected .del-btn { display: block; }
+.overlay-item .resize-handle {
+  position: absolute; bottom: -6px; right: -6px;
+  width: 12px; height: 12px; background: #0e639c;
+  border-radius: 50%; cursor: se-resize; display: none;
+}
+.overlay-item.selected .resize-handle { display: block; }
+
+/* オーバーレイ編集パネル */
+#overlay-panel {
+  position: absolute; bottom: 80px; left: 15px;
+  background: #2d2d2d; border: 1px solid #555;
+  padding: 15px; border-radius: 4px;
+  display: none; z-index: 20; width: 250px;
+}
+#overlay-panel.visible { display: block; }
+#overlay-panel label { font-size: 12px; color: #aaa; display: block; margin-top: 8px; }
+#overlay-panel textarea {
+  width: 100%; height: 50px; background: #1e1e1e;
+  border: 1px solid #555; color: #fff; border-radius: 3px;
+  padding: 6px; font-size: 13px; resize: vertical;
+}
+.color-row { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
+.color-swatch {
+  width: 24px; height: 24px; border-radius: 3px;
+  cursor: pointer; border: 2px solid transparent;
+}
+.color-swatch.active { border-color: #fff; }
+.panel-close-btn {
+  margin-top: 10px; width: 100%; padding: 6px;
+  background: #555; color: #fff; border: none;
+  border-radius: 3px; cursor: pointer; font-size: 13px;
+}
+.panel-close-btn:hover { background: #666; }
+
+/* サイドバー（チャット） */
+.sidebar {
+  width: 300px; background: #252526;
+  display: flex; flex-direction: column;
+  border-left: 1px solid #444; flex-shrink: 0;
+}
+.chat-header {
+  padding: 10px 15px; border-bottom: 1px solid #444;
+  font-weight: bold; font-size: 14px; flex-shrink: 0;
+}
+.chat-messages { flex: 1; overflow-y: auto; padding: 10px; }
+.chat-msg {
+  margin-bottom: 8px; padding: 8px 12px;
+  background: #333; border-radius: 4px; font-size: 13px;
+  word-wrap: break-word;
+}
+.chat-msg .msg-name { font-size: 11px; font-weight: bold; color: #4fc3f7; margin-bottom: 3px; }
+.chat-msg.host .msg-name { color: #ff8a80; }
+.chat-input-area {
+  padding: 10px; display: flex; gap: 8px;
+  background: #2d2d2d; border-top: 1px solid #444;
+  align-items: center; flex-shrink: 0;
+}
+.chat-input-area input {
+  flex: 1; height: 36px; padding: 0 12px;
+  border-radius: 3px; border: 1px solid #555;
+  background: #1e1e1e; color: #fff; font-size: 14px;
+}
+.chat-input-area button {
+  height: 36px; padding: 0 20px; background: #0e639c;
+  color: #fff; border: none; border-radius: 3px;
+  cursor: pointer; font-size: 14px;
+}
+.chat-input-area button:hover { background: #0b4f7e; }
+
+/* フッター（コントロール） */
+footer {
+  height: 60px; background: #2d2d2d;
+  display: flex; align-items: center; justify-content: center;
+  gap: 10px; border-top: 1px solid #444; flex-shrink: 0;
+}
+.ctrl-btn {
+  padding: 8px 22px; border-radius: 3px; border: 1px solid #555;
+  cursor: pointer; font-size: 14px; background: #3c3c3c; color: #fff;
+  transition: background 0.2s;
+}
+.ctrl-btn:hover { background: #4a4a4a; }
+.ctrl-btn.active { background: #23a55a; border-color: #1f9250; }
+.ctrl-btn.danger { background: #d9534f; border-color: #c9302c; }
+.ctrl-btn.danger:hover { background: #c9302c; }
+
+/* スクロールバー */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #555; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <span>📡 配信アプリ</span>
+    <span class="room-tag" id="room-display"></span>
+    <button class="copy-btn" onclick="copyRoomId()">📋 IDコピー</button>
+  </div>
+  <span id="status-text" style="color:#f0ad4e;">接続準備中...</span>
+</header>
+
+<div class="main-container">
+  <div class="video-area" id="video-area" onclick="handleVideoAreaClick(event)">
+    <video id="local-video" autoplay muted playsinline></video>
+    <div class="no-video-msg" id="no-video-msg">カメラまたは画面共有を開始してください</div>
+    <div id="overlay-container"></div>
+    
+    <!-- オーバーレイ編集パネル -->
+    <div id="overlay-panel">
+      <strong style="font-size:13px;">✏️ テキスト編集</strong>
+      <label>内容</label>
+      <textarea id="ol-text" oninput="updateSelectedOverlay()"></textarea>
+      <label>文字色</label>
+      <div class="color-row" id="text-colors"></div>
+      <label>背景色</label>
+      <div class="color-row" id="bg-colors"></div>
+      <label>サイズ</label>
+      <input type="range" id="ol-size" min="12" max="72" value="20" style="width:100%;margin-top:4px;" oninput="updateSelectedOverlay()">
+      <button class="panel-close-btn" onclick="closeOverlayPanel()">閉じる</button>
+    </div>
+  </div>
+  
+  <div class="sidebar">
+    <div class="chat-header">💬 コメント</div>
+    <div class="chat-messages" id="chat-messages"></div>
+    <div class="chat-input-area">
+      <input type="text" id="chat-input" placeholder="コメント..." onkeydown="if(event.key==='Enter')sendChat()">
+      <button onclick="sendChat()">送信</button>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <button class="ctrl-btn" id="cam-btn" onclick="toggleCamera()">📷 カメラ</button>
+  <button class="ctrl-btn" id="screen-btn" onclick="toggleScreenShare()">🖥️ 画面共有</button>
+  <button class="ctrl-btn" onclick="addOverlay()">✏️ テキスト追加</button>
+  <button class="ctrl-btn danger" onclick="window.close()">⏹ 終了</button>
+</footer>
+
+<script>
+// ========================
+// 設定・変数
+// ========================
+const RENDER_URL = window.appConfig ? window.appConfig.RENDER_URL : location.origin;
+const roomId = window.appConfig ? window.appConfig.roomId : new URLSearchParams(location.search).get('room') || '';
+const myName = window.appConfig ? window.appConfig.myName : '主催者';
+const mode = window.appConfig ? window.appConfig.mode : 'create';
+
+document.getElementById('room-display').textContent = roomId;
+
+let socket, localStream, screenStream;
+let isCameraOn = false, isScreenSharing = false;
+let overlays = [], selectedOverlayId = null;
+let TEXT_COLORS = ['#ffffff','#ff8a80','#ffd54f','#81c784','#4fc3f7','#000000'];
+let BG_COLORS = ['transparent','rgba(0,0,0,0.7)','rgba(211,47,47,0.7)','rgba(30,30,30,0.8)'];
+
+// ========================
+// 初期化
+// ========================
+window.addEventListener('DOMContentLoaded', () => {
+  initColorSwatches();
+  connectSocket();
+});
+
+function initColorSwatches() {
+  const tcRow = document.getElementById('text-colors');
+  TEXT_COLORS.forEach((c, i) => {
+    const d = document.createElement('div');
+    d.className = 'color-swatch' + (i === 0 ? ' active' : '');
+    d.style.background = c;
+    d.onclick = () => {
+      tcRow.querySelectorAll('.color-swatch').forEach(x => x.classList.remove('active'));
+      d.classList.add('active');
+      updateSelectedOverlay();
+    };
+    tcRow.appendChild(d);
+  });
+  const bgRow = document.getElementById('bg-colors');
+  BG_COLORS.forEach((c, i) => {
+    const d = document.createElement('div');
+    d.className = 'color-swatch' + (i === 0 ? ' active' : '');
+    d.style.background = c === 'transparent' ? '#ccc' : c;
+    d.onclick = () => {
+      bgRow.querySelectorAll('.color-swatch').forEach(x => x.classList.remove('active'));
+      d.classList.add('active');
+      updateSelectedOverlay();
+    };
+    bgRow.appendChild(d);
+  });
+}
+
+// ========================
+// Socket.IO 接続
+// ========================
+function connectSocket() {
+  socket = io(RENDER_URL);
+  
+  socket.on('connect', () => {
+    document.getElementById('status-text').textContent = '接続完了 🟢';
+    document.getElementById('status-text').style.color = '#23a55a';
+    socket.emit('join-room', { roomId, name: myName, avatar: '' }, (res) => {
+      if (!res.success) alert(res.message || '参加失敗');
+    });
+  });
+  
+  socket.on('disconnect', () => {
+    document.getElementById('status-text').textContent = '切断されました 🔴';
+    document.getElementById('status-text').style.color = '#d9534f';
+  });
+  
+  socket.on('new-chat', (msg) => {
+    appendChatMsg(msg.name, msg.message, msg.isHost);
+  });
+  
+  socket.on('chat-history', (chats) => {
+    chats.forEach(c => appendChatMsg(c.name, c.message, c.isHost));
+  });
+  
+  socket.on('overlay-sync', (ols) => {
+    overlays = ols;
+    renderAllOverlays();
+  });
+}
+
+// ========================
+// カメラ / 画面共有
+// ========================
+async function toggleCamera() {
+  if (isScreenSharing) await stopScreenShare();
+  
+  if (!isCameraOn) {
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      document.getElementById('local-video').srcObject = localStream;
+      document.getElementById('no-video-msg').style.display = 'none';
+      isCameraOn = true;
+      document.getElementById('cam-btn').classList.add('active');
+    } catch (e) {
+      alert('カメラエラー: ' + e.message);
+    }
+  } else {
+    if (localStream) localStream.getTracks().forEach(t => t.stop());
+    localStream = null;
+    document.getElementById('local-video').srcObject = null;
+    document.getElementById('no-video-msg').style.display = 'block';
+    isCameraOn = false;
+    document.getElementById('cam-btn').classList.remove('active');
+  }
+}
+
+async function toggleScreenShare() {
+  if (isCameraOn) await toggleCamera();
+  
+  if (!isScreenSharing) {
+    try {
+      screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      document.getElementById('local-video').srcObject = screenStream;
+      document.getElementById('no-video-msg').style.display = 'none';
+      isScreenSharing = true;
+      document.getElementById('screen-btn').classList.add('active');
+      screenStream.getVideoTracks()[0].onended = () => stopScreenShare();
+    } catch (e) {
+      // キャンセル時は何もしない
+    }
+  } else {
+    await stopScreenShare();
+  }
+}
+
+async function stopScreenShare() {
+  if (screenStream) screenStream.getTracks().forEach(t => t.stop());
+  screenStream = null;
+  document.getElementById('local-video').srcObject = null;
+  document.getElementById('no-video-msg').style.display = 'block';
+  isScreenSharing = false;
+  document.getElementById('screen-btn').classList.remove('active');
+}
+
+// ========================
+// テキストオーバーレイ
+// ========================
+function addOverlay() {
+  const id = 'ol_' + Date.now();
+  const ol = { id, text: 'テキスト', x: 50, y: 50, size: 20, textColor: '#ffffff', bgColor: 'rgba(0,0,0,0.7)' };
+  overlays.push(ol);
+  renderOverlay(ol);
+  selectOverlay(id);
+  syncOverlays();
+}
+
+function renderAllOverlays() {
+  const container = document.getElementById('overlay-container');
+  container.innerHTML = '';
+  overlays.forEach(ol => renderOverlay(ol));
+  if (selectedOverlayId) selectOverlay(selectedOverlayId);
+}
+
+function renderOverlay(ol) {
+  const el = document.createElement('div');
+  el.className = 'overlay-item';
+  el.id = ol.id;
+  el.textContent = ol.text;
+  el.style.left = ol.x + 'px';
+  el.style.top = ol.y + 'px';
+  el.style.fontSize = ol.size + 'px';
+  el.style.color = ol.textColor;
+  el.style.backgroundColor = ol.bgColor;
+  
+  const del = document.createElement('div');
+  del.className = 'del-btn';
+  del.textContent = '×';
+  del.onclick = (e) => { e.stopPropagation(); deleteOverlay(ol.id); };
+  el.appendChild(del);
+  
+  const res = document.createElement('div');
+  res.className = 'resize-handle';
+  el.appendChild(res);
+  
+  makeDraggable(el, ol);
+  makeResizable(res, el, ol);
+  el.onmousedown = (e) => {
+    if (e.target !== del && e.target !== res) selectOverlay(ol.id);
+  };
+  
+  document.getElementById('overlay-container').appendChild(el);
+}
+
+function selectOverlay(id) {
+  selectedOverlayId = id;
+  document.querySelectorAll('.overlay-item').forEach(d => d.classList.toggle('selected', d.id === id));
+  const ol = overlays.find(o => o.id === id);
+  if (ol) {
+    document.getElementById('ol-text').value = ol.text;
+    document.getElementById('ol-size').value = ol.size;
+    document.getElementById('overlay-panel').classList.add('visible');
+  }
+}
+
+function closeOverlayPanel() {
+  selectedOverlayId = null;
+  document.querySelectorAll('.overlay-item').forEach(d => d.classList.remove('selected'));
+  document.getElementById('overlay-panel').classList.remove('visible');
+}
+
+function handleVideoAreaClick(e) {
+  if (e.target.id === 'video-area' || e.target.id === 'local-video') closeOverlayPanel();
+}
+
+function updateSelectedOverlay() {
+  if (!selectedOverlayId) return;
+  const ol = overlays.find(o => o.id === selectedOverlayId);
+  if (!ol) return;
+  
+  ol.text = document.getElementById('ol-text').value;
+  ol.size = parseInt(document.getElementById('ol-size').value);
+  
+  const tca = document.querySelector('#text-colors .active');
+  const bca = document.querySelector('#bg-colors .active');
+  if (tca) ol.textColor = TEXT_COLORS[Array.from(tca.parentNode.children).indexOf(tca)];
+  if (bca) ol.bgColor = BG_COLORS[Array.from(bca.parentNode.children).indexOf(bca)];
+  
+  const el = document.getElementById(selectedOverlayId);
+  if (el) {
+    el.childNodes[0].textContent = ol.text;
+    el.style.fontSize = ol.size + 'px';
+    el.style.color = ol.textColor;
+    el.style.backgroundColor = ol.bgColor;
+  }
+  syncOverlays();
+}
+
+function deleteOverlay(id) {
+  overlays = overlays.filter(o => o.id !== id);
+  const el = document.getElementById(id);
+  if (el) el.remove();
+  if (selectedOverlayId === id) closeOverlayPanel();
+  syncOverlays();
+}
+
+function syncOverlays() {
+  if (socket && socket.connected) {
+    socket.emit('sync-overlays', { roomId, overlays });
+  }
+}
+
+function makeDraggable(el, ol) {
+  el.addEventListener('mousedown', (e) => {
+    if (e.target.classList.contains('del-btn') || e.target.classList.contains('resize-handle')) return;
+    const sx = e.clientX, sy = e.clientY, ox = el.offsetLeft, oy = el.offsetTop;
+    const onMove = (ev) => {
+      el.style.left = (ox + ev.clientX - sx) + 'px';
+      el.style.top = (oy + ev.clientY - sy) + 'px';
+      ol.x = el.offsetLeft; ol.y = el.offsetTop;
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      syncOverlays();
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+}
+
+function makeResizable(handle, el, ol) {
+  handle.addEventListener('mousedown', (e) => {
+    e.stopPropagation();
+    const sx = e.clientX, ss = parseInt(el.style.fontSize);
+    const onMove = (ev) => {
+      const ns = Math.max(12, Math.min(72, ss + ev.clientX - sx));
+      el.style.fontSize = ns + 'px';
+      ol.size = ns;
+      document.getElementById('ol-size').value = ns;
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      syncOverlays();
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+}
+
+// ========================
+// チャット
+// ========================
+function sendChat() {
+  const input = document.getElementById('chat-input');
+  const msg = input.value.trim();
+  if (!msg || !socket) return;
+  socket.emit('send-chat', { roomId, message: msg, name: myName });
+  input.value = '';
+  appendChatMsg(myName, msg, true);
+}
+
+function appendChatMsg(name, message, isHost) {
+  const container = document.getElementById('chat-messages');
+  const div = document.createElement('div');
+  div.className = 'chat-msg' + (isHost ? ' host' : '');
+  div.innerHTML = '<div class="msg-name">' + escapeHtml(name) + '</div><div>' + escapeHtml(message) + '</div>';
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+}
+
+function escapeHtml(str) {
+  const d = document.createElement('div');
+  d.textContent = str;
+  return d.innerHTML;
+}
+
+function copyRoomId() {
+  navigator.clipboard.writeText(roomId).then(() => {
+    alert('ルームIDをコピーしました: ' + roomId);
+  }).catch(() => {});
+}
+
+// ページ離脱時のクリーンアップ
+window.onbeforeunload = () => {
+  if (localStream) localStream.getTracks().forEach(t => t.stop());
+  if (screenStream) screenStream.getTracks().forEach(t => t.stop());
+  if (socket) socket.disconnect();
+};
+</script>
+</body>
+</html>
